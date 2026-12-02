@@ -250,24 +250,39 @@ main{flex:1;overflow-y:auto;padding:0 14px 150px;-webkit-overflow-scrolling:touc
 </style>
 <script>window.FIREBASE_CONFIG = {"apiKey": "AIzaSyBNQf8yNH1ovqK0QDRkhnrjuFXf5HBO2JY", "authDomain": "trip-920f6.firebaseapp.com", "projectId": "trip-920f6", "storageBucket": "trip-920f6.firebasestorage.app", "messagingSenderId": "295994030191", "appId": "1:295994030191:web:17c9100aee5802bf4e759a", "ledgerId": "nen-1qafU5tMV-HY"};</script>
 <script type="module">
-if (window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.projectId) {
-  try {
-    const { initializeApp } = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js");
-    const F = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js");
-    const cfg = window.FIREBASE_CONFIG;
-    const app = initializeApp(cfg);
-    let fs;
-    try { fs = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
-    catch (e) { fs = F.getFirestore(app); }
-    const prefix = "ledgers/" + (cfg.ledgerId || "default") + "/";
-    const clean = (d) => JSON.parse(JSON.stringify(d));
-    window.__fbdb = {
-      doc: (p) => { const r = F.doc(fs, prefix + p); return { get: () => F.getDoc(r), set: (d) => F.setDoc(r, clean(d)), onSnapshot: (cb, err) => F.onSnapshot(r, cb, err) }; },
-      collection: (c) => { const r = F.collection(fs, prefix + c); return { get: () => F.getDocs(r), onSnapshot: (cb, err) => F.onSnapshot(r, cb, err) }; }
-    };
-  } catch (e) { window.__fbdbError = String(e && e.message || e); }
+window.__loadFb = async function () {
+  if (!(window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.projectId)) return;
+  window.__fbdbError = null;
+  const v = "11.0.2";
+  const sources = [
+    ["https://www.gstatic.com/firebasejs/" + v + "/firebase-app.js", "https://www.gstatic.com/firebasejs/" + v + "/firebase-firestore.js"],
+    ["https://cdn.jsdelivr.net/npm/firebase@" + v + "/app/+esm", "https://cdn.jsdelivr.net/npm/firebase@" + v + "/firestore/+esm"],
+    ["https://esm.sh/firebase@" + v + "/app", "https://esm.sh/firebase@" + v + "/firestore"]
+  ];
+  let lastErr = null;
+  for (const [appUrl, fsUrl] of sources) {
+    try {
+      const A = await import(appUrl);
+      const F = await import(fsUrl);
+      const cfg = window.FIREBASE_CONFIG;
+      const app = A.getApps && A.getApps().length ? A.getApp() : A.initializeApp(cfg);
+      let fs;
+      try { fs = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
+      catch (e) { fs = F.getFirestore(app); }
+      const prefix = "ledgers/" + (cfg.ledgerId || "default") + "/";
+      const clean = (d) => JSON.parse(JSON.stringify(d));
+      window.__fbdb = {
+        doc: (p) => { const r = F.doc(fs, prefix + p); return { get: () => F.getDoc(r), set: (d) => F.setDoc(r, clean(d)), onSnapshot: (cb, err) => F.onSnapshot(r, cb, err) }; },
+        collection: (c) => { const r = F.collection(fs, prefix + c); return { get: () => F.getDocs(r), onSnapshot: (cb, err) => F.onSnapshot(r, cb, err) }; }
+      };
+      window.dispatchEvent(new Event("fbdb-ready"));
+      return;
+    } catch (e) { lastErr = e; }
+  }
+  window.__fbdbError = String(lastErr && lastErr.message || lastErr);
   window.dispatchEvent(new Event("fbdb-ready"));
-}
+};
+window.__loadFb();
 </script>
 </head>
 <body>
@@ -937,8 +952,11 @@ async function connect(){
   if(window.FIREBASE_CONFIG){
     setStatus('connecting');
     var fb=window.__fbdb;
-    if(!fb && !window.__fbdbError){ fb=await new Promise(function(res){ var t=setTimeout(function(){ res(window.__fbdb||null); },12000); window.addEventListener('fbdb-ready',function(){ clearTimeout(t); res(window.__fbdb||null); },{once:true}); }); }
-    if(!fb){ setStatus('error', window.__fbdbError||'Could not load the sync library. Check your signal and tap Try again.'); retryLater(20000); render(); return; }
+    if(!fb){
+      if(window.__fbdbError && typeof window.__loadFb==='function'){ window.__loadFb(); }
+      fb=await new Promise(function(res){ var t=setTimeout(function(){ res(window.__fbdb||null); },20000); window.addEventListener('fbdb-ready',function(){ clearTimeout(t); res(window.__fbdb||null); },{once:true}); });
+    }
+    if(!fb){ var why=window.__fbdbError||''; setStatus('error', /import|fetch|load/i.test(why)||!why ? 'Could not download the sync library yet (needs a little signal; an ad blocker can also stop it). It keeps retrying on its own.' : why); retryLater(20000); render(); return; }
     return attach(fb);
   }
   if(!(window.claude&&typeof window.claude.use==='function')){
